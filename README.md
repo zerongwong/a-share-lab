@@ -9,7 +9,7 @@
 [截至 2026-11-28 的当前规则与实施状态](docs/CURRENT_RULES.md) · [V5 核心技术合同](docs/CONTINUOUS_STRATEGY.md) · [候选风险初筛与人工审阅](docs/CANDIDATE_REVIEW.md) · [数据与许可](docs/DATA_POLICY.md) · [旧版完整归档](README_LEGACY.md)
 
 现行早报目标为北京时间08:00前发送；独立私有云早报已启用，但首个正常定时发送及微信收到仍待验收。
-本公开仓库不是托管推送服务。本次只更新规则说明，不发布本机其他未合并代码，也不改V5算法。
+本公开仓库不是托管推送服务。本次同步规则说明并修正离线测试的模拟源设置，不发布本机其他未合并代码，也不改V5算法。
 八类标签、上一期财报、未知买入日期的累计盈亏等，逐项标明已确认、实际接通及尚待完成的边界。
 
 [v5 修订与验证边界](docs/CONTINUOUS_V5_ACCEPTANCE.md) · [v4 历史实施核验](docs/CONTINUOUS_V4_ACCEPTANCE.md)。

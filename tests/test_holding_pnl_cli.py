@@ -224,6 +224,7 @@ def test_akshare_child_filters_and_validates_full_public_calendar(monkeypatch, c
         ak,
         "tool_trade_date_hist_sina",
         lambda: pd.DataFrame({"trade_date": values}),
+        raising=False,  # Synthetic provider fixture, not installed SDK readiness.
     )
     assert (
         cli.main(
@@ -244,6 +245,7 @@ def test_akshare_stale_horizon_fails_safely_for_fallback(monkeypatch, capsys):
         ak,
         "tool_trade_date_hist_sina",
         lambda: pd.DataFrame({"trade_date": values}),
+        raising=False,  # Synthetic provider fixture, not installed SDK readiness.
     )
     assert (
         cli.main(
@@ -454,12 +456,49 @@ def test_akshare_calendar_accepts_ninety_days_but_rejects_larger_window(monkeypa
     end = date(2026, 10, 14)
     calls = []
     frame = pd.DataFrame({"trade_date": pd.date_range("1990-01-01", end, freq="B").date})
-    monkeypatch.setattr(ak, "tool_trade_date_hist_sina", lambda: calls.append(1) or frame)
+    monkeypatch.setattr(
+        ak,
+        "tool_trade_date_hist_sina",
+        lambda: calls.append(1) or frame,
+        raising=False,  # Synthetic provider fixture, not installed SDK readiness.
+    )
     sessions = cli._akshare_trading_sessions(end - timedelta(days=89), end)
     assert sessions[0] == date(2026, 7, 17) and sessions[-1] == end
     with pytest.raises(DataUnavailableError, match="请求区间"):
         cli._akshare_trading_sessions(end - timedelta(days=90), end)
     assert calls == [1]
+
+
+def test_akshare_missing_calendar_export_fails_closed_without_state_or_network(
+    monkeypatch, capsys
+):
+    import socket
+    import sys
+    from types import ModuleType
+
+    # Real SDK absence must remain unavailable even though positive fixtures can
+    # inject the historical function. This is not an integration availability test.
+    monkeypatch.setitem(sys.modules, "akshare", ModuleType("akshare"))
+    attempts = []
+
+    def forbidden(*_args, **_kwargs):
+        attempts.append(True)
+        raise AssertionError("No network or private state may be reached")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+    monkeypatch.setattr(cli.subprocess, "run", forbidden)
+    monkeypatch.setattr(cli.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(cli, "_root", forbidden)
+    result = cli.main(
+        ["calendar-range-akshare", "--start", "2026-09-28", "--end", "2026-09-30"]
+    )
+    captured = capsys.readouterr()
+    assert result == 2
+    assert json.loads(captured.out) == {"status": "calendar_unavailable"}
+    assert captured.err == ""
+    assert "sessions" not in captured.out and "Traceback" not in captured.out
+    assert attempts == []
 
 
 def test_calendar_cache_conflicting_overlap_fails_closed(monkeypatch, tmp_path):
