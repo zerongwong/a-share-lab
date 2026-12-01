@@ -339,3 +339,42 @@ def test_new_install_failure_removes_only_new_task_files(tmp_path):
     assert list(target.glob("*.plist")) == [unrelated]
     assert unrelated.read_text() == "unrelated fixture"
     assert json.loads(state_path.read_text())["loaded"] == []
+
+
+def test_cloud_only_migration_is_sticky_and_leaves_pnl_and_other_tasks_untouched(tmp_path):
+    scripts, target, state_path, originals = _sandbox_installer(tmp_path, fail_watchdog=False)
+    env = {
+        **os.environ, "ASHARE_TEST_LAUNCH_STATE": str(state_path),
+        "PYTHONPATH": str(PROJECT_ROOT / "src"),
+    }
+    state = json.loads(state_path.read_text())
+    preserved = [HOLDING_PNL_LAUNCHAGENT_LABEL, "unrelated-test-service"]
+    state.update(loaded=[*preserved, EVENING_REPORT_LAUNCHAGENT_LABEL, PREOPEN_DEADLINE_LAUNCHAGENT_LABEL])
+    state_path.write_text(json.dumps(state))
+    command = ["bash", str(scripts / INSTALL_SCRIPT.name)]
+    marker = target / ".asharelab-cloud-recommendations"
+    for flags in (["--cloud-only"], [], ["--cloud-only"]):
+        subprocess.run([*command, *flags], env=env, check=True, capture_output=True)
+        assert marker.is_dir() and marker.stat().st_mode & 0o777 == 0o700
+        state = json.loads(state_path.read_text())
+        assert state["loaded"] == preserved
+        assert set(state["disabled"]) == {EVENING_REPORT_LAUNCHAGENT_LABEL, PREOPEN_DEADLINE_LAUNCHAGENT_LABEL}
+        assert all((target / f"{label}.plist").read_bytes() == data for label, data in originals.items())
+    # A failed explicit return to standalone must not drop the stop marker.
+    state["fail_watchdog"] = True
+    state_path.write_text(json.dumps(state))
+    assert subprocess.run([*command, "--standalone"], env=env, capture_output=True).returncode != 0
+    assert marker.is_dir() and set(json.loads(state_path.read_text())["loaded"]) == set(preserved)
+    subprocess.run([*command, "--standalone"], env=env, check=True, capture_output=True)
+    assert not marker.exists()
+    assert set(json.loads(state_path.read_text())["loaded"]) == {*originals, preserved[1]}
+
+
+def test_invalid_mode_never_changes_launch_state(tmp_path):
+    scripts, _target, state_path, _originals = _sandbox_installer(tmp_path, fail_watchdog=False)
+    before = state_path.read_bytes()
+    result = subprocess.run(
+        ["bash", str(scripts / INSTALL_SCRIPT.name), "--cloud"], capture_output=True,
+        env={**os.environ, "ASHARE_TEST_LAUNCH_STATE": str(state_path)},
+    )
+    assert result.returncode != 0 and state_path.read_bytes() == before

@@ -6,6 +6,11 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
+from ashare_lab.services.recommendation_delivery_owner import (
+    CLOUD_ONLY_STATUS,
+    cloud_owns_recommendations,
+)
+
 if TYPE_CHECKING:
     from ashare_lab.cli.evening_digest import (
         EXIT_ERROR,
@@ -51,6 +56,9 @@ def __getattr__(name: str):
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments not in (["--help"], ["-h"]) and cloud_owns_recommendations():
+        print(json.dumps({"status": CLOUD_ONLY_STATUS}))
+        return 0
     if any(value in {"--send-now", "--help", "-h"} for value in arguments):
         from ashare_lab.cli.evening_digest import main as manual_main
 

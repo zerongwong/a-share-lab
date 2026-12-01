@@ -22,6 +22,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ashare_lab.bootstrap import application_data_dir
+from ashare_lab.services.recommendation_delivery_owner import (
+    CLOUD_ONLY_STATUS,
+    cloud_owns_recommendations,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _NOTICE_START = time(8, 58)
@@ -160,6 +164,8 @@ def _send_serverchan_notice(message, *, before_send: Callable[[], bool]) -> bool
     from ashare_lab.adapters.notification_channels import ServerChanNotificationChannel
     from ashare_lab.domain.errors import NotificationDeliveryError
 
+    if cloud_owns_recommendations():
+        return False
     try:
         key = load_serverchan_sendkey()
     except Exception:
@@ -181,7 +187,7 @@ def _send_serverchan_notice(message, *, before_send: Callable[[], bool]) -> bool
                 # Recheck time, trading calendar and accepted receipts after
                 # setup and before *each* attempt. The supervisor retains the
                 # same 12-second total budget, ending before 09:00.
-                if not before_send():
+                if cloud_owns_recommendations() or not before_send():
                     return False
                 try:
                     receipt = channel.send(message)
@@ -387,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--notice-child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--expected-date", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if cloud_owns_recommendations():
+        print(json.dumps({"status": CLOUD_ONLY_STATUS}))
+        return 0
     state_root = (args.state_root or application_data_dir() / "scheduler").expanduser()
     if args.notice_child:
         status = _notify_locked(

@@ -11,6 +11,7 @@ import argparse
 import json
 import logging
 import os
+import sys
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -74,6 +75,10 @@ from ashare_lab.services.holding_ledger import (
     holding_chart_publisher_id,
     holding_knowledge_context,
     holding_summary_delivery_channels,
+)
+from ashare_lab.services.recommendation_delivery_owner import (
+    CLOUD_ONLY_STATUS,
+    cloud_owns_recommendations,
 )
 from ashare_lab.services.render_holding_chart_report import (
     COMPOSITE_WIDTH,
@@ -200,6 +205,8 @@ def run_evening_digest(
     report date.  It preserves the verified prior-session and stale-data gates.
     """
 
+    if cloud_owns_recommendations():
+        return EveningDigestOutcome(EXIT_OK, _event(CLOUD_ONLY_STATUS))
     try:
         fallback_log_path = (
             Path(log_root or Path.home() / "Library" / "Logs" / "A股研究助手").expanduser()
@@ -1260,6 +1267,8 @@ def _record_evening_delivery_events(
 def send_evening_digest(message: NotificationMessage) -> EveningNotificationSummary:
     """Try ServerChan and Bark independently without exposing provider credentials."""
 
+    if cloud_owns_recommendations():
+        return EveningNotificationSummary()
     channels: list[Any] = []
     configured: list[str] = []
     accepted: list[str] = []
@@ -1291,7 +1300,7 @@ def send_evening_digest(message: NotificationMessage) -> EveningNotificationSumm
             name = channel.channel_name
             try:
                 channel_message = _message_for_channel(message, channel_name=name)
-                if channel_message is None:
+                if channel_message is None or cloud_owns_recommendations():
                     failed.append(name)
                     continue
                 receipt = channel.send(channel_message)
@@ -1360,6 +1369,8 @@ def _message_for_channel(
 def send_serverchan_digest(message: NotificationMessage) -> bool:
     """Backward-compatible single-provider helper; new evening jobs use both providers."""
 
+    if cloud_owns_recommendations():
+        return False
     sendkey = load_serverchan_sendkey()
     if not sendkey:
         raise DataUnavailableError("Server酱尚未配置")
@@ -1367,6 +1378,8 @@ def send_serverchan_digest(message: NotificationMessage) -> bool:
     if channel_message is None:
         raise DataUnavailableError("Server酱通知正文不可发送")
     with ServerChanNotificationChannel(sendkey) as channel:
+        if cloud_owns_recommendations():
+            return False
         receipt = channel.send(channel_message)
     return receipt.accepted and receipt.provider_status == "provider_accepted"
 
@@ -1508,7 +1521,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments not in (["--help"], ["-h"]) and cloud_owns_recommendations():
+        print(json.dumps({"status": CLOUD_ONLY_STATUS}))
+        return 0
+    args = build_parser().parse_args(arguments)
     # Outbound chart delivery is intentionally disabled.  The scheduled report
     # is text-only by user preference; keeping the publisher construction out of
     # this path also avoids R2 billing, upload retries, and signed-URL handling.

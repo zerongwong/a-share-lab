@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ashare_lab.services.recommendation_delivery_owner import cloud_owns_recommendations
+
 TICK_MODULE = "ashare_lab.cli.scheduled_tick"
 TICK_SECONDS = 60
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -80,7 +82,8 @@ def dispatch(
     clock = clock or (lambda: datetime.now(UTC))
     now = clock()
     slot = due_slot(job, now)
-    if slot is None:
+    recommendation_job = job in {"evening-report", "preopen-deadline"}
+    if slot is None or (recommendation_job and cloud_owns_recommendations()):
         return 0  # no app-directory creation, credential lookup or routine log
     if state_root is None:
         from ashare_lab.bootstrap import application_data_dir
@@ -106,7 +109,7 @@ def dispatch(
             json.dump({"job": job, "slot": slot, "claimed_at": now.isoformat()}, claim)
             claim.flush()
             os.fsync(claim.fileno())
-        if due_slot(job, clock()) != slot:
+        if due_slot(job, clock()) != slot or (recommendation_job and cloud_owns_recommendations()):
             return 0
         os.set_inheritable(lock_fd, True)
         try:

@@ -17,10 +17,36 @@ WAS_LOADED=(false false false)
 WAS_DISABLED=(false false false)
 TRANSACTION_STARTED=false
 COMMITTED=false
+CLOUD_OWNER="$TARGET_DIR/.asharelab-cloud-recommendations"
 
 if [[ "$EUID" -eq 0 ]]; then
     echo "请使用当前macOS登录用户安装，不要使用sudo或root。" >&2
     exit 2
+fi
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--cloud-only" && "$1" != "--standalone" ) ]]; then
+    echo "用法：$0 [--cloud-only | --standalone]" >&2
+    exit 2
+fi
+if [[ -L "$CLOUD_OWNER" || ( -e "$CLOUD_OWNER" && ! -d "$CLOUD_OWNER" ) ]]; then
+    echo "推荐调度归属标记异常；请人工检查，本机不会启用推荐。" >&2
+    exit 2
+fi
+if [[ "${1:-}" == "--cloud-only" || ( -d "$CLOUD_OWNER" && "${1:-}" != "--standalone" ) ]]; then
+    mkdir -p "$TARGET_DIR"
+    # The marker must take effect before launchd changes. Any failed migration
+    # is retryable and cannot cause a fallback to standalone recommendations.
+    if [[ ! -d "$CLOUD_OWNER" ]]; then
+        mkdir -m 700 "$CLOUD_OWNER"
+    fi
+    for CURRENT_LABEL in "$LABEL" "$DEADLINE_LABEL"; do
+        SERVICE="$DOMAIN/$CURRENT_LABEL"
+        /bin/launchctl disable "$SERVICE"
+        if /bin/launchctl print "$SERVICE" >/dev/null 2>&1; then
+            /bin/launchctl bootout "$SERVICE"
+        fi
+    done
+    echo "推荐交由私有云；本机早报、截止提醒和补发已停用。持仓日报及其他任务保持原状态。"
+    exit 0
 fi
 if [[ ! -x "$PYTHON_BIN" ]]; then
     echo "未找到项目虚拟环境：$PYTHON_BIN" >&2
@@ -106,7 +132,7 @@ for INDEX in "${!LABELS[@]}"; do
         fi
     fi
     WAS_DISABLED[$INDEX]="$(/bin/launchctl print-disabled "$DOMAIN" | "$PYTHON_BIN" -c \
-        'import re, sys; print("true" if re.search(r"\"" + re.escape(sys.argv[1]) + r"\"\s*=>\s*true", sys.stdin.read()) else "false")' "$CURRENT_LABEL")"
+        'import re, sys; print("true" if re.search(r"\"" + re.escape(sys.argv[1]) + r"\"\s*=>\s*(?:true|disabled)", sys.stdin.read()) else "false")' "$CURRENT_LABEL")"
 done
 
 TRANSACTION_STARTED=true
@@ -122,6 +148,11 @@ for INDEX in "${!LABELS[@]}"; do
     /bin/launchctl bootstrap "$DOMAIN" "$TARGET"
     /bin/launchctl print "$SERVICE" >/dev/null
 done
+if [[ "${1:-}" == "--standalone" && -d "$CLOUD_OWNER" ]]; then
+    # The operator has explicitly chosen standalone. Keep the stop marker in
+    # place through every bootstrap/rollback; remove it only upon full success.
+    rmdir "$CLOUD_OWNER"
+fi
 COMMITTED=true
 
 echo "以下时刻均为北京时间，与本机时区和夏令时无关；每60秒轻量检查，仅当前获准时段启动一次业务。"
